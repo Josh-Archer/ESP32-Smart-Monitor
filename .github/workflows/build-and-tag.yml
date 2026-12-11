@@ -425,20 +425,19 @@ jobs:
           git config --local user.name "GitHub Action"
           git add src/config.cpp README.md CHANGES.md
           
-          if git commit -m "Automatic version update to v${{ steps.smart_version.outputs.version }}"; then
-            echo "version_committed=true" >> $GITHUB_OUTPUT
-            # Get the commit hash of the version update
-            VERSION_COMMIT_SHA=$(git rev-parse HEAD)
-            echo "version_commit_sha=$VERSION_COMMIT_SHA" >> $GITHUB_OUTPUT
-            echo "Version committed with SHA: $VERSION_COMMIT_SHA"
-          else
-            echo "version_committed=false" >> $GITHUB_OUTPUT
+          if git diff --cached --quiet; then
+            echo "version_committed=false" >> "$GITHUB_OUTPUT"
             echo "No changes to commit"
+            exit 0
           fi
+          git commit -m "Automatic version update to v${{ steps.smart_version.outputs.version }}"
+          VERSION_COMMIT_SHA=$(git rev-parse HEAD)
+          echo "version_committed=true" >> "$GITHUB_OUTPUT"
+          echo "version_commit_sha=$VERSION_COMMIT_SHA" >> "$GITHUB_OUTPUT"
+          echo "Version committed with SHA: $VERSION_COMMIT_SHA"
       - name: Push version commit
         if: steps.version_commit.outputs.version_committed == 'true'
-        run: |
-          git push || echo "Failed to push version commit"
+        run: git push
       - name: Create version tag
         if: success() && steps.version_commit.outputs.version_committed == 'true'
         uses: rickstaa/action-create-tag@a1c7777fcb2fee4f19b0f283ba888afa11678b72 # v1.7.2
