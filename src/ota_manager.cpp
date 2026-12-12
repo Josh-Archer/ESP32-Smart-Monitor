@@ -14,9 +14,7 @@
 #include <esp_ota_ops.h>
 #include <string.h>
 
-#include "mbedtls/version.h"
-#include "mbedtls/sha256.h"
-#include "mbedtls/aes.h"
+#include "ota_sha256.h"
 
 Preferences otaPrefs;
 
@@ -429,21 +427,8 @@ static void handleSignedHttpClient(WiFiClient& client) {
   }
 
   // Streaming SHA-256 of the full signed region (header + payload).
-  mbedtls_sha256_context shaCtx;
-  mbedtls_sha256_init(&shaCtx);
-#if MBEDTLS_VERSION_MAJOR >= 3
-  mbedtls_sha256_starts(&shaCtx, 0);
-#else
-  mbedtls_sha256_starts_ret(&shaCtx, 0);
-#endif
-
-  auto shaUpdate = [&](const uint8_t* data, size_t len) {
-#if MBEDTLS_VERSION_MAJOR >= 3
-    mbedtls_sha256_update(&shaCtx, data, len);
-#else
-    mbedtls_sha256_update_ret(&shaCtx, data, len);
-#endif
-  };
+  OtaSha256 sha;
+  auto shaUpdate = [&](const uint8_t* data, size_t len) { sha.update(data, len); };
 
   // Header contributes to signature when using ESMOTA1 packages; for raw
   // signed images the peeked bytes are the start of the firmware itself.
@@ -452,18 +437,19 @@ static void handleSignedHttpClient(WiFiClient& client) {
   }
 
   // AES-CTR state for optional decrypt-while-write
-  mbedtls_aes_context aes;
-  uint8_t nonce_counter[16];
-  uint8_t stream_block[16];
-  size_t nc_off = 0;
-  if (encrypted) {
-    mbedtls_aes_init(&aes);
-    mbedtls_aes_setkey_enc(&aes, OTA_AES_KEY, 256);
-    memcpy(nonce_counter, iv, 16);
-    memset(stream_block, 0, sizeof(stream_block));
+  OtaAesCtrStream aes;
+  if (encrypted && !aes.begin(iv)) {
+    Update.abort();
+    otaRestoreRunningBootPartition();
+    sendResponse(500, "AES-CTR setup failed");
+    client.stop();
+    notifyOtaReceived("signed-http");
+    notifyOtaFailure("HTTP OTA AES-CTR setup failed");
+    return;
   }
 
   uint8_t buf[1024];
+  static uint8_t plain[1024];  // static: keep the loop-task stack small
   size_t remainingSigned = signedRegionLen;
   size_t alreadyConsumed = (payloadOffset > 0) ? ENC_HEADER_LEN : 0;
 
@@ -474,7 +460,6 @@ static void handleSignedHttpClient(WiFiClient& client) {
     if (w != ENC_HEADER_LEN) {
       Update.abort();
       otaRestoreRunningBootPartition();
-      mbedtls_sha256_free(&shaCtx);
       sendResponse(500, "Update.write failed (header)");
       client.stop();
       notifyOtaReceived("signed-http");
@@ -495,13 +480,14 @@ static void handleSignedHttpClient(WiFiClient& client) {
     }
     shaUpdate(buf, chunk);
 
-    // Decrypt in place when encrypted, then write plaintext to flash.
+    // Decrypt into a separate buffer when encrypted, then write plaintext.
     uint8_t* toWrite = buf;
     if (encrypted) {
-      if (mbedtls_aes_crypt_ctr(&aes, chunk, &nc_off, nonce_counter, stream_block, buf, buf) != 0) {
+      if (!aes.crypt(buf, plain, chunk)) {
         ioError = true;
         break;
       }
+      toWrite = plain;
     }
 
     if (Update.write(toWrite, chunk) != chunk) {
@@ -511,15 +497,12 @@ static void handleSignedHttpClient(WiFiClient& client) {
     remainingSigned -= chunk;
   }
 
-  if (encrypted) {
-    mbedtls_aes_free(&aes);
-  }
+  aes.end();
 
   uint8_t signature[OTA_ECDSA_SIG_LEN];
   if (ioError || !readExact(client, signature, OTA_ECDSA_SIG_LEN)) {
     Update.abort();
     otaRestoreRunningBootPartition();
-    mbedtls_sha256_free(&shaCtx);
     sendResponse(400, "Incomplete body or write error");
     client.stop();
     notifyOtaReceived("signed-http");
@@ -527,13 +510,8 @@ static void handleSignedHttpClient(WiFiClient& client) {
     return;
   }
 
-  uint8_t hash[32];
-#if MBEDTLS_VERSION_MAJOR >= 3
-  mbedtls_sha256_finish(&shaCtx, hash);
-#else
-  mbedtls_sha256_finish_ret(&shaCtx, hash);
-#endif
-  mbedtls_sha256_free(&shaCtx);
+  uint8_t hash[OTA_SHA256_DIGEST_LEN];
+  sha.finish(hash);
 
   if (mustVerify) {
     if (!otaVerifyEcdsaP256(hash, signature)) {

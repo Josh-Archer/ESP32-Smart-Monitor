@@ -5,12 +5,12 @@
 #include <esp_ota_ops.h>
 #include <string.h>
 
-#include "mbedtls/version.h"
-#include "mbedtls/sha256.h"
-#include "mbedtls/ecdsa.h"
-#include "mbedtls/ecp.h"
-#include "mbedtls/bignum.h"
-#include "mbedtls/aes.h"
+#include "ota_sha256.h"
+
+// PSA Crypto is the public mbedTLS crypto API on both mbedTLS 3.x
+// (Arduino-ESP32 3) and mbedTLS 4 / TF-PSA-Crypto (Arduino-ESP32 4), where the
+// legacy mbedtls/{sha256,ecdsa,aes}.h headers are private.
+#include "psa/crypto.h"
 
 static bool isAllZero(const uint8_t* buf, size_t len) {
   for (size_t i = 0; i < len; i++) {
@@ -51,16 +51,16 @@ const char* otaSigningStatusString() {
   return "password-only";
 }
 
+static bool ensurePsaReady() {
+  // psa_crypto_init() is idempotent; ESP-IDF may already have called it.
+  return psa_crypto_init() == PSA_SUCCESS;
+}
+
 bool otaSha256Buffer(const uint8_t* data, size_t length, uint8_t outHash[32]) {
   if (!data || !outHash) {
     return false;
   }
-#if MBEDTLS_VERSION_MAJOR >= 3
-  int ret = mbedtls_sha256(data, length, outHash, 0);
-#else
-  int ret = mbedtls_sha256_ret(data, length, outHash, 0);
-#endif
-  return ret == 0;
+  return OtaSha256::hash(data, length, outHash);
 }
 
 bool otaSha256Partition(const esp_partition_t* part, size_t offset, size_t length,
@@ -68,98 +68,61 @@ bool otaSha256Partition(const esp_partition_t* part, size_t offset, size_t lengt
   if (!part || !outHash) {
     return false;
   }
-  if (offset + length > part->size) {
+  if (offset > part->size || length > part->size - offset) {
     return false;
   }
 
-  mbedtls_sha256_context ctx;
-  mbedtls_sha256_init(&ctx);
-#if MBEDTLS_VERSION_MAJOR >= 3
-  if (mbedtls_sha256_starts(&ctx, 0) != 0) {
-#else
-  if (mbedtls_sha256_starts_ret(&ctx, 0) != 0) {
-#endif
-    mbedtls_sha256_free(&ctx);
-    return false;
-  }
-
+  OtaSha256 sha;
   uint8_t buf[1024];
   size_t remaining = length;
   size_t pos = offset;
   while (remaining > 0) {
     size_t chunk = remaining > sizeof(buf) ? sizeof(buf) : remaining;
     if (esp_partition_read(part, pos, buf, chunk) != ESP_OK) {
-      mbedtls_sha256_free(&ctx);
       return false;
     }
-#if MBEDTLS_VERSION_MAJOR >= 3
-    if (mbedtls_sha256_update(&ctx, buf, chunk) != 0) {
-#else
-    if (mbedtls_sha256_update_ret(&ctx, buf, chunk) != 0) {
-#endif
-      mbedtls_sha256_free(&ctx);
+    if (!sha.update(buf, chunk)) {
       return false;
     }
     pos += chunk;
     remaining -= chunk;
   }
-
-#if MBEDTLS_VERSION_MAJOR >= 3
-  int fin = mbedtls_sha256_finish(&ctx, outHash);
-#else
-  int fin = mbedtls_sha256_finish_ret(&ctx, outHash);
-#endif
-  mbedtls_sha256_free(&ctx);
-  return fin == 0;
+  return sha.finish(outHash);
 }
 
 bool otaVerifyEcdsaP256(const uint8_t hash[32], const uint8_t signature[OTA_ECDSA_SIG_LEN]) {
   if (!hash || !signature || !otaPublicKeyConfigured()) {
     return false;
   }
+  if (!ensurePsaReady()) {
+    return false;
+  }
 
-  // Use group + point APIs (portable across mbedTLS 2.x and 3.x).
-  mbedtls_ecp_group grp;
-  mbedtls_ecp_point Q;
-  mbedtls_mpi r, s;
-  mbedtls_ecp_group_init(&grp);
-  mbedtls_ecp_point_init(&Q);
-  mbedtls_mpi_init(&r);
-  mbedtls_mpi_init(&s);
+  // Uncompressed SEC1 point: 0x04 || X || Y. psa_import_key validates that the
+  // point is on the curve, replacing the old mbedtls_ecp_check_pubkey call.
+  uint8_t pub[65];
+  pub[0] = 0x04;
+  memcpy(pub + 1, OTA_PUBLIC_KEY_X, 32);
+  memcpy(pub + 33, OTA_PUBLIC_KEY_Y, 32);
 
-  bool ok = false;
-  do {
-    if (mbedtls_ecp_group_load(&grp, MBEDTLS_ECP_DP_SECP256R1) != 0) {
-      break;
-    }
+  psa_key_attributes_t attrs = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_type(&attrs, PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
+  psa_set_key_bits(&attrs, 256);
+  psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_VERIFY_HASH);
+  psa_set_key_algorithm(&attrs, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
 
-    // Uncompressed SEC1 point: 0x04 || X || Y
-    uint8_t pub[65];
-    pub[0] = 0x04;
-    memcpy(pub + 1, OTA_PUBLIC_KEY_X, 32);
-    memcpy(pub + 33, OTA_PUBLIC_KEY_Y, 32);
-    if (mbedtls_ecp_point_read_binary(&grp, &Q, pub, sizeof(pub)) != 0) {
-      break;
-    }
-    if (mbedtls_ecp_check_pubkey(&grp, &Q) != 0) {
-      break;
-    }
-    if (mbedtls_mpi_read_binary(&r, signature, 32) != 0) {
-      break;
-    }
-    if (mbedtls_mpi_read_binary(&s, signature + 32, 32) != 0) {
-      break;
-    }
+  psa_key_id_t key = 0;
+  if (psa_import_key(&attrs, pub, sizeof(pub), &key) != PSA_SUCCESS) {
+    psa_reset_key_attributes(&attrs);
+    return false;
+  }
+  psa_reset_key_attributes(&attrs);
 
-    int ret = mbedtls_ecdsa_verify(&grp, hash, 32, &Q, &r, &s);
-    ok = (ret == 0);
-  } while (false);
-
-  mbedtls_mpi_free(&r);
-  mbedtls_mpi_free(&s);
-  mbedtls_ecp_point_free(&Q);
-  mbedtls_ecp_group_free(&grp);
-  return ok;
+  // PSA's ECDSA signature format is raw r||s, matching our 64-byte trailer.
+  psa_status_t status = psa_verify_hash(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), hash, 32,
+                                        signature, OTA_ECDSA_SIG_LEN);
+  psa_destroy_key(key);
+  return status == PSA_SUCCESS;
 }
 
 bool otaVerifyPartitionSignature(const esp_partition_t* part, size_t totalWritten,
@@ -204,27 +167,88 @@ bool otaVerifyPartitionSignature(const esp_partition_t* part, size_t totalWritte
   return true;
 }
 
+bool OtaAesCtrStream::begin(const uint8_t iv[16]) {
+  end();
+  if (!iv || !otaAesKeyConfigured() || !ensurePsaReady()) {
+    return false;
+  }
+
+  psa_key_attributes_t attrs = PSA_KEY_ATTRIBUTES_INIT;
+  psa_set_key_type(&attrs, PSA_KEY_TYPE_AES);
+  psa_set_key_bits(&attrs, 256);
+  psa_set_key_usage_flags(&attrs, PSA_KEY_USAGE_DECRYPT | PSA_KEY_USAGE_ENCRYPT);
+  psa_set_key_algorithm(&attrs, PSA_ALG_CTR);
+
+  psa_key_id_t key = 0;
+  psa_status_t status = psa_import_key(&attrs, OTA_AES_KEY, sizeof(OTA_AES_KEY), &key);
+  psa_reset_key_attributes(&attrs);
+  if (status != PSA_SUCCESS) {
+    return false;
+  }
+
+  psa_cipher_operation_t* op = new psa_cipher_operation_t;
+  *op = psa_cipher_operation_init();
+  // CTR is symmetric; the 16-byte IV is the initial big-endian counter block,
+  // the same layout mbedtls_aes_crypt_ctr used.
+  if (psa_cipher_decrypt_setup(op, key, PSA_ALG_CTR) != PSA_SUCCESS ||
+      psa_cipher_set_iv(op, iv, 16) != PSA_SUCCESS) {
+    psa_cipher_abort(op);
+    delete op;
+    psa_destroy_key(key);
+    return false;
+  }
+
+  key_ = key;
+  op_ = op;
+  return true;
+}
+
+bool OtaAesCtrStream::crypt(const uint8_t* in, uint8_t* out, size_t length) {
+  if (!op_ || (!in && length > 0) || (!out && length > 0)) {
+    return false;
+  }
+  psa_cipher_operation_t* op = static_cast<psa_cipher_operation_t*>(op_);
+  size_t produced = 0;
+  if (psa_cipher_update(op, in, length, out, length, &produced) != PSA_SUCCESS) {
+    return false;
+  }
+  // CTR is a stream mode; PSA must hand back exactly what it was given.
+  return produced == length;
+}
+
+void OtaAesCtrStream::end() {
+  if (op_) {
+    psa_cipher_operation_t* op = static_cast<psa_cipher_operation_t*>(op_);
+    psa_cipher_abort(op);
+    delete op;
+    op_ = nullptr;
+  }
+  if (key_) {
+    psa_destroy_key(static_cast<psa_key_id_t>(key_));
+    key_ = 0;
+  }
+}
+
 bool otaAesCtrCrypt(const uint8_t iv[16], uint8_t* data, size_t length) {
-  if (!iv || !data || !otaAesKeyConfigured()) {
+  if (!iv || !data) {
     return false;
   }
-
-  mbedtls_aes_context aes;
-  mbedtls_aes_init(&aes);
-  int ret = mbedtls_aes_setkey_enc(&aes, OTA_AES_KEY, 256);
-  if (ret != 0) {
-    mbedtls_aes_free(&aes);
+  OtaAesCtrStream ctr;
+  if (!ctr.begin(iv)) {
     return false;
   }
-
-  uint8_t stream_block[16];
-  uint8_t nonce_counter[16];
-  memcpy(nonce_counter, iv, 16);
-  size_t nc_off = 0;
-
-  ret = mbedtls_aes_crypt_ctr(&aes, length, &nc_off, nonce_counter, stream_block, data, data);
-  mbedtls_aes_free(&aes);
-  return ret == 0;
+  // PSA does not promise in-place cipher updates, so go through a bounce buffer.
+  uint8_t out[256];
+  size_t pos = 0;
+  while (pos < length) {
+    size_t chunk = length - pos > sizeof(out) ? sizeof(out) : length - pos;
+    if (!ctr.crypt(data + pos, out, chunk)) {
+      return false;
+    }
+    memcpy(data + pos, out, chunk);
+    pos += chunk;
+  }
+  return true;
 }
 
 bool otaRestoreRunningBootPartition() {
