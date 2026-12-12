@@ -35,6 +35,28 @@ bool otaVerifyPartitionSignature(const esp_partition_t* part, size_t totalWritte
 // AES-256-CTR decrypt in place (IV is 16 bytes).
 bool otaAesCtrCrypt(const uint8_t iv[16], uint8_t* data, size_t length);
 
+// Streaming AES-256-CTR with the embedded OTA_AES_KEY, for decrypt-while-write.
+// Backed by PSA Crypto; the PSA types stay out of this header.
+class OtaAesCtrStream {
+ public:
+  OtaAesCtrStream() = default;
+  ~OtaAesCtrStream() { end(); }
+  OtaAesCtrStream(const OtaAesCtrStream&) = delete;
+  OtaAesCtrStream& operator=(const OtaAesCtrStream&) = delete;
+
+  // Start a keystream at the 16-byte initial counter block `iv`.
+  bool begin(const uint8_t iv[16]);
+  // XOR the next `length` keystream bytes into in -> out. in and out must not
+  // overlap (PSA does not guarantee in-place operation).
+  bool crypt(const uint8_t* in, uint8_t* out, size_t length);
+  // Release the key and cipher operation. Safe to call more than once.
+  void end();
+
+ private:
+  void* op_ = nullptr;
+  uint32_t key_ = 0;
+};
+
 // Restore boot partition to the currently running app (used after failed verify).
 // Leaves the previous firmware bootable; does not reboot.
 bool otaRestoreRunningBootPartition();

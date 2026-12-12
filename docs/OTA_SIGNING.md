@@ -172,7 +172,8 @@ At boot / OTA start the device logs a signing mode string:
 | Path | Role |
 |---|---|
 | `src/ota_signing_config.h` | Embedded public key + AES key + enforce flag |
-| `src/ota_crypto.*` | SHA-256, ECDSA verify, AES-CTR, boot restore |
+| `src/ota_crypto.*` | ECDSA verify + AES-CTR (PSA Crypto), partition hashing, boot restore |
+| `src/ota_sha256.*` | Self-contained streaming SHA-256 used by both OTA paths (tested by `test_ota_sha256.py`) |
 | `src/ota_manager.*` | ArduinoOTA hooks + HTTP signed OTA server |
 | `scripts/generate_ota_keys.py` | Key generation |
 | `scripts/sign_firmware.py` | Sign / encrypt packages |
