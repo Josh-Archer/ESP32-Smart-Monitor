@@ -16,13 +16,13 @@ sys.path.insert(0, project_root)
 
 import scripts.version_manager as vm
 
-def test_scenario(name, commits, files, expected):
+def test_scenario(name, commits, files, expected, breaking_footer=False):
     """Test a specific scenario and verify the expected result."""
     print(f"\n📋 Testing: {name}")
     print("=" * (len(name) + 11))
     
     manager = vm.VersionManager(dry_run=True)
-    result = manager.determine_version_increment(commits, files)
+    result = manager.determine_version_increment(commits, files, breaking_footer=breaking_footer)
     
     status = "✅ PASS" if result == expected else "❌ FAIL"
     print(f"Expected: {expected}")
@@ -74,6 +74,68 @@ def main():
                 "web/app.js", "web/index.html"
             ] * 4,  # 80 files total to trigger initial setup detection
             "expected": "none"
+        },
+        {
+            # The commits between v5.1.0 and #62: two fixes that touched seven
+            # source and test files. The file count alone used to make this 6.0.0.
+            "name": "Typed fix commits across many files stay a patch",
+            "commits": [
+                "fix(ota): move OTA hashing off mbedtls/sha256.h so platform 9 builds (#61)",
+                "Merge pull request #59 from Josh-Archer/codex/version-job-errors-20261211",
+                "build: pin Espressif 32 to the last working OTA toolchain",
+                "fix(ci): stop firmware tagging when a version commit or push fails",
+            ],
+            "files": [
+                ".github/workflows/build-and-tag.yml", "docs/OTA_SIGNING.md", "platformio.ini",
+                "src/ota_crypto.cpp", "src/ota_crypto.h", "src/ota_manager.cpp",
+                "src/ota_sha256.cpp", "src/ota_sha256.h", "test_ota_sha256.py",
+                "tests/test_ota_sha256.cpp",
+            ],
+            "expected": "patch"
+        },
+        {
+            "name": "A typed feature among fixes is capped at minor",
+            "commits": ["feat(web): add usage bars", "fix: correct heap reading"],
+            "files": [
+                "src/web_server.cpp", "src/web_server.h", "src/heap.cpp", "src/heap.h",
+                "src/main.cpp", "src/config.h", "src/telnet.cpp",
+            ],
+            "expected": "minor"
+        },
+        {
+            "name": "A breaking marker leaves the major bump alone",
+            "commits": ["fix(ota)!: change the OTA upload framing", "fix: correct heap reading"],
+            "files": [
+                "src/ota_manager.cpp", "src/ota_crypto.cpp", "src/ota_crypto.h",
+                "src/ota_sha256.cpp", "src/ota_sha256.h", "src/main.cpp",
+            ],
+            "expected": "major"
+        },
+        {
+            "name": "One untyped commit leaves the scoring alone",
+            "commits": ["fix: correct heap reading", "Rewrite the OTA manager"],
+            "files": [
+                "src/ota_manager.cpp", "src/ota_crypto.cpp", "src/ota_crypto.h",
+                "src/ota_sha256.cpp", "src/ota_sha256.h", "src/main.cpp",
+            ],
+            "expected": "major"
+        },
+        {
+            "name": "Typed commits never raise an infrastructure-only change",
+            "commits": ["fix(ci): repair the build workflow"],
+            "files": [".github/workflows/build-and-tag.yml", "scripts/version_manager.py"],
+            "expected": "none"
+        },
+        {
+            # Subjects alone would cap this at patch; the footer lives in a body.
+            "name": "A BREAKING CHANGE footer leaves the major bump alone",
+            "commits": ["fix(ota): change the OTA upload framing", "fix: correct heap reading"],
+            "files": [
+                "src/ota_manager.cpp", "src/ota_crypto.cpp", "src/ota_crypto.h",
+                "src/ota_sha256.cpp", "src/ota_sha256.h", "src/main.cpp",
+            ],
+            "breaking_footer": True,
+            "expected": "major"
         }
     ]
     
@@ -82,7 +144,8 @@ def main():
     total = len(scenarios)
     
     for scenario in scenarios:
-        if test_scenario(scenario["name"], scenario["commits"], scenario["files"], scenario["expected"]):
+        if test_scenario(scenario["name"], scenario["commits"], scenario["files"], scenario["expected"],
+                         scenario.get("breaking_footer", False)):
             passed += 1
     
     print(f"\n🎯 Summary")
@@ -90,6 +153,23 @@ def main():
     print(f"Tests passed: {passed}/{total}")
     print(f"Tests failed: {total - passed}/{total}")
     
+    # The footer is read from commit bodies, which the scenarios above cannot hold.
+    footer = vm.VersionManager._BREAKING_FOOTER
+    footer_cases = [
+        ("Body text.\n\nBREAKING CHANGE: upload framing changed", True),
+        ("BREAKING-CHANGE: upload framing changed", True),
+        ("A marker (`!` or `BREAKING CHANGE`) leaves the scoring alone", False),
+        ("no breaking change: here", False),
+    ]
+    for body, expected in footer_cases:
+        total += 1
+        got = bool(footer.search(body))
+        print(f"Footer match {body!r}: expected {expected}, got {got}")
+        if got == expected:
+            passed += 1
+
+    print(f"Tests passed with footer checks: {passed}/{total}")
+
     if passed == total:
         print("\n🎉 All tests PASSED! The versioning fix is working correctly.")
         return 0

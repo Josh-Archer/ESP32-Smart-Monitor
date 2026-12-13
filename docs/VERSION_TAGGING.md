@@ -21,6 +21,19 @@ The ESP32 Smart Monitor now features an intelligent version tagging system that 
 | **Patch (x.y.Z)** | Bug fixes, small improvements | Bug fixes, documentation updates, small tweaks |
 | **None** | Infrastructure only | CI/CD changes, Docker updates, build script modifications |
 
+### 📝 Conventional Commit Ceiling
+
+When every commit since the last tag has a [Conventional Commits](https://www.conventionalcommits.org/) type, the types cap the increment that the keyword and file-count scores can reach:
+
+| Commits since the last tag | Highest increment |
+|---|---|
+| Only `fix:`, `ci:`, `build:`, `docs:`, `chore:` and other non-feature types | Patch |
+| At least one `feat:` | Minor |
+| Any commit marked breaking (`fix!:`, `feat(scope)!:`, or a `BREAKING CHANGE:` footer in the commit body) | No cap |
+| Any commit without a type | No cap |
+
+Merge commits and `Automatic version update to v…` commits are ignored. The cap only lowers a result; infrastructure-only changes still produce no version.
+
 ### 🔧 Manual Override Options
 
 1. **Issue Labels**: Add `major`, `minor`, or `patch` labels to linked issues

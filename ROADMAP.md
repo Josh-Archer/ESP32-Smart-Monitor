@@ -1,7 +1,7 @@
 # ESP32 Smart Monitor Roadmap
 
 ## Core Reliability & Performance
-- OTA Rollback Support: Allow firmware rollback if a new OTA update fails to boot or connect.
+- ~~OTA Rollback Support: Allow firmware rollback if a new OTA update fails to boot or connect.~~ **Done (v2.6.2)** — automatic rollback after 10 failed boots; see "OTA Rollback Protection" in the README.
 - ~~Self-Healing WiFi: Automatic WiFi reconnection and fallback to secondary networks if the primary fails.~~ **Done (v2.10.0 / #28)**
 - Adaptive DNS Monitoring: Use AI/ML to detect patterns in DNS failures and proactively switch DNS or alert users before outages.
 
@@ -17,6 +17,8 @@
 
 ## Security & Maintenance
 - ~~Encrypted OTA Updates: Add support for signed/encrypted firmware updates.~~ **Done** — see `docs/OTA_SIGNING.md` (#29).
+- ~~Build on espressif32 9 / Arduino-ESP32 4: Move OTA hashing and signature checks off the removed `mbedtls/sha256.h`.~~ **Done (#60 / #61)** — OTA crypto uses PSA Crypto and `src/ota_sha256.*`.
+- Unpin the combined build: `esp32-c3-devkitm-1-both` stays on `espressif32@8.0.0` until the image fits the 1.25 MB OTA slot on platform 9 (#63).
 - Device Health Self-Test: Periodic self-diagnostics with reporting to Home Assistant.
 - Remote Log Download: Download device logs from the web UI for troubleshooting.
 
