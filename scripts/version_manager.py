@@ -158,6 +158,30 @@ class VersionManager:
             print(f"Error analyzing commits: {e}")
             return []
 
+    # A Conventional Commits breaking-change footer: starts a line of the body.
+    _BREAKING_FOOTER = re.compile(r'^BREAKING[ -]CHANGE:', re.MULTILINE)
+
+    def has_breaking_change_footer(self, since_version: str) -> bool:
+        """
+        True when a commit body since the tag carries a `BREAKING CHANGE:` footer.
+
+        analyze_commits_since_version() returns subjects only, so a footer is
+        invisible to it. Any git failure also returns True: without the bodies
+        the commit types cannot be trusted to lower an increment.
+        """
+        try:
+            tag_name = f"v{since_version}" if since_version != "0.0.0" else ""
+            cmd = ['git', 'log', '--pretty=format:%b%x00']
+            if tag_name:
+                cmd.insert(2, f'{tag_name}..HEAD')
+            result = subprocess.run(cmd, capture_output=True, text=True, cwd=self.repo_path)
+            if result.returncode != 0:
+                return True
+            return bool(self._BREAKING_FOOTER.search(result.stdout))
+        except Exception as e:
+            print(f"Error reading commit bodies: {e}")
+            return True
+
     def analyze_changed_files_since_version(self, since_version: str) -> List[str]:
         """Get list of files changed since the specified version tag."""
         try:
@@ -183,9 +207,12 @@ class VersionManager:
             return []
 
     def determine_version_increment(self, commits: List[str], changed_files: List[str], 
-                                   pr_data: Optional[Dict] = None) -> str:
+                                   pr_data: Optional[Dict] = None,
+                                   breaking_footer: bool = False) -> str:
         """
         Determine version increment type based on commits, files, and PR data.
+        `commits` are subjects; `breaking_footer` says a commit body carries a
+        `BREAKING CHANGE:` footer, which switches the commit-type ceiling off.
         Returns: 'major', 'minor', 'patch', or 'none'
         """
         
@@ -297,7 +324,7 @@ class VersionManager:
         # every commit says what it is with a Conventional Commits type, that
         # statement sets the ceiling: fixes alone never make a minor or major
         # release just because they touched many files (#62).
-        ceiling = self.conventional_commit_ceiling(commits)
+        ceiling = None if breaking_footer else self.conventional_commit_ceiling(commits)
         order = ['none', 'patch', 'minor', 'major']
         if ceiling and order.index(increment) > order.index(ceiling):
             print(f"Conventional commit types cap the increment at {ceiling} "
@@ -320,7 +347,8 @@ class VersionManager:
         Returns 'patch' when every commit is a typed non-feature commit
         (fix:, ci:, build:, docs:, ...), 'minor' when at least one is feat:,
         and None (no ceiling) when any commit is untyped or marked breaking
-        with `!` or BREAKING CHANGE.
+        with `!` or BREAKING CHANGE in its subject. Footers in commit bodies
+        are checked by has_breaking_change_footer().
         """
         ceiling = None
         for commit in commits:
@@ -558,7 +586,9 @@ class VersionManager:
                     print(f"  ... and {len(commits) - 5} more")
             
             # Determine version increment
-            increment_type = self.determine_version_increment(commits, changed_files, pr_data)
+            increment_type = self.determine_version_increment(
+                commits, changed_files, pr_data,
+                breaking_footer=self.has_breaking_change_footer(latest_tag_version))
             new_version = self.increment_version(base_version, increment_type)
             
             print(f"\nVersion increment type: {increment_type}")

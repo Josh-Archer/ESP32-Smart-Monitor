@@ -16,13 +16,13 @@ sys.path.insert(0, project_root)
 
 import scripts.version_manager as vm
 
-def test_scenario(name, commits, files, expected):
+def test_scenario(name, commits, files, expected, breaking_footer=False):
     """Test a specific scenario and verify the expected result."""
     print(f"\n📋 Testing: {name}")
     print("=" * (len(name) + 11))
     
     manager = vm.VersionManager(dry_run=True)
-    result = manager.determine_version_increment(commits, files)
+    result = manager.determine_version_increment(commits, files, breaking_footer=breaking_footer)
     
     status = "✅ PASS" if result == expected else "❌ FAIL"
     print(f"Expected: {expected}")
@@ -125,6 +125,17 @@ def main():
             "commits": ["fix(ci): repair the build workflow"],
             "files": [".github/workflows/build-and-tag.yml", "scripts/version_manager.py"],
             "expected": "none"
+        },
+        {
+            # Subjects alone would cap this at patch; the footer lives in a body.
+            "name": "A BREAKING CHANGE footer leaves the major bump alone",
+            "commits": ["fix(ota): change the OTA upload framing", "fix: correct heap reading"],
+            "files": [
+                "src/ota_manager.cpp", "src/ota_crypto.cpp", "src/ota_crypto.h",
+                "src/ota_sha256.cpp", "src/ota_sha256.h", "src/main.cpp",
+            ],
+            "breaking_footer": True,
+            "expected": "major"
         }
     ]
     
@@ -133,7 +144,8 @@ def main():
     total = len(scenarios)
     
     for scenario in scenarios:
-        if test_scenario(scenario["name"], scenario["commits"], scenario["files"], scenario["expected"]):
+        if test_scenario(scenario["name"], scenario["commits"], scenario["files"], scenario["expected"],
+                         scenario.get("breaking_footer", False)):
             passed += 1
     
     print(f"\n🎯 Summary")
@@ -141,6 +153,23 @@ def main():
     print(f"Tests passed: {passed}/{total}")
     print(f"Tests failed: {total - passed}/{total}")
     
+    # The footer is read from commit bodies, which the scenarios above cannot hold.
+    footer = vm.VersionManager._BREAKING_FOOTER
+    footer_cases = [
+        ("Body text.\n\nBREAKING CHANGE: upload framing changed", True),
+        ("BREAKING-CHANGE: upload framing changed", True),
+        ("A marker (`!` or `BREAKING CHANGE`) leaves the scoring alone", False),
+        ("no breaking change: here", False),
+    ]
+    for body, expected in footer_cases:
+        total += 1
+        got = bool(footer.search(body))
+        print(f"Footer match {body!r}: expected {expected}, got {got}")
+        if got == expected:
+            passed += 1
+
+    print(f"Tests passed with footer checks: {passed}/{total}")
+
     if passed == total:
         print("\n🎉 All tests PASSED! The versioning fix is working correctly.")
         return 0

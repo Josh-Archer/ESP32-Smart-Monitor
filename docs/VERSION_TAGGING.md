@@ -29,7 +29,7 @@ When every commit since the last tag has a [Conventional Commits](https://www.co
 |---|---|
 | Only `fix:`, `ci:`, `build:`, `docs:`, `chore:` and other non-feature types | Patch |
 | At least one `feat:` | Minor |
-| Any commit marked breaking (`fix!:`, `feat(scope)!:`, `BREAKING CHANGE`) | No cap |
+| Any commit marked breaking (`fix!:`, `feat(scope)!:`, or a `BREAKING CHANGE:` footer in the commit body) | No cap |
 | Any commit without a type | No cap |
 
 Merge commits and `Automatic version update to v…` commits are ignored. The cap only lowers a result; infrastructure-only changes still produce no version.
