@@ -11,7 +11,7 @@ tests keep the pin out and the trims in:
 3. The --wrap=mbedtls_strerror flag and its stub in src/size_trim.cpp stay
    together (one without the other fails to link or silently wastes flash).
 4. The stub behaves: compiled natively and run (tests/test_size_trim.cpp).
-5. src/ does not call strftime, which links about 10 KB of libc.
+5. src/ does not call strftime, which links about 3 KB of libc.
 6. src/ has no try/catch/throw: the build has exceptions off.
 7. scripts/check_image_size.py is wired in and measures the image correctly.
    PlatformIO's own size check leaves .eh_frame out, so it cannot be trusted
@@ -120,7 +120,7 @@ class TestTrimFlags(unittest.TestCase):
                     code = line.split("//", 1)[0]
                     if re.search(r"\bstrftime\s*\(", code):
                         offenders.append(f"{os.path.relpath(path, PROJECT_ROOT)}:{lineno}")
-        self.assertEqual(offenders, [], "strftime links ~10 KB of libc; format with snprintf")
+        self.assertEqual(offenders, [], "strftime links ~3 KB of libc; format with snprintf")
 
 
 class TestExceptionsOff(unittest.TestCase):
@@ -164,16 +164,26 @@ class TestImageSizeCheck(unittest.TestCase):
     def test_overflow_is_measured_against_the_slot(self):
         check = self._load()
         slot = 0x140000
-        self.assertEqual(check.image_overflow(slot, slot), 0)
-        self.assertEqual(check.image_overflow(slot + 1, slot), 1)
+        reserve = check.OTA_TRAILER_RESERVE
+        # A signed espota upload writes image + trailer into the slot.
+        self.assertEqual(check.image_overflow(slot - reserve, slot), 0)
+        self.assertEqual(check.image_overflow(slot - reserve + 1, slot), 1)
+        self.assertEqual(check.image_overflow(slot, slot), reserve)
         self.assertLess(check.image_overflow(1288368, slot), 0)
         # The image the old PlatformIO-only check passed at "98.5%".
-        self.assertEqual(check.image_overflow(1340464, slot), 29744)
+        self.assertEqual(check.image_overflow(1340464, slot), 29744 + reserve)
+
+    def test_reserve_matches_the_firmware_signature_length(self):
+        check = self._load()
+        with open(os.path.join(SRC, "ota_signing_config.h"), encoding="utf-8") as fh:
+            match = re.search(r"#define\s+OTA_ECDSA_SIG_LEN\s+(\d+)", fh.read())
+        self.assertIsNotNone(match, "OTA_ECDSA_SIG_LEN not found in src/ota_signing_config.h")
+        self.assertEqual(check.OTA_TRAILER_RESERVE, int(match.group(1)))
 
     def test_message_names_the_overflow(self):
         check = self._load()
-        self.assertIn("29744 over", check.describe(1340464, 0x140000))
-        self.assertIn("22352 free", check.describe(1288368, 0x140000))
+        self.assertIn("29808 over", check.describe(1340464, 0x140000))
+        self.assertIn("22288 free", check.describe(1288368, 0x140000))
 
 
 class TestStrerrorStub(unittest.TestCase):
