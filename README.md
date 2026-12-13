@@ -4,6 +4,13 @@ An ESP32-based monitoring device with **Home Assistant integration**, modern web
 
 ## What's New (v5.1.0)
 
+### 5.1.x - MQTT Reboot, Platform 9 OTA Hashing & Release Fixes
+
+- **🔁 Reboot over MQTT** - `./reboot_esp32.sh` restarts the device by MQTT, which also works on the MQTT-only build (#55)
+- **📦 OTA upload confirms the restart** - `./upload_http_ota.sh` treats a dropped reply as a restart and checks the running version instead of failing (#58)
+- **🔐 OTA hashing on espressif32 9** - Signature and hash checks use PSA Crypto and `src/ota_sha256.*`, so the MQTT and web-server builds no longer need the platform 8 pin (#61). The combined `-both` build stays on `espressif32@8.0.0` until it fits its OTA slot
+- **🏷️ Version tags follow the commits** - The version job runs on the shared runners and stops when a version commit or push fails (#58, #59), and fix-only changes get a patch tag however many files they touch (#62)
+
 ### 5.0.0 - QR Onboarding, Usage Bars & OTA Notifications
 
 - **📷 QR Setup Page** - New Wi-Fi and Home Assistant onboarding page (`web/setup.html`) with firmware support baked in at build time

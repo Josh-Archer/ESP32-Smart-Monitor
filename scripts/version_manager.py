@@ -285,13 +285,58 @@ class VersionManager:
         
         # Determine increment type
         if major_score >= 2 or (major_score >= 1 and len(source_files) > 3):
-            return 'major'
+            increment = 'major'
         elif minor_score >= 2 or (minor_score >= 1 and patch_score < minor_score):
-            return 'minor'
+            increment = 'minor'
         elif patch_score >= 1 or len(source_files) > 0:
-            return 'patch'
+            increment = 'patch'
         else:
-            return 'none'
+            increment = 'none'
+
+        # The scores above are guesses from keywords and file counts. When
+        # every commit says what it is with a Conventional Commits type, that
+        # statement sets the ceiling: fixes alone never make a minor or major
+        # release just because they touched many files (#62).
+        ceiling = self.conventional_commit_ceiling(commits)
+        order = ['none', 'patch', 'minor', 'major']
+        if ceiling and order.index(increment) > order.index(ceiling):
+            print(f"Conventional commit types cap the increment at {ceiling} "
+                  f"(file and keyword scores suggested {increment})")
+            increment = ceiling
+
+        return increment
+
+    # Subjects written by Git or by this workflow; they say nothing about scope.
+    _IGNORED_SUBJECT = re.compile(
+        r'^(Merge (pull request|branch|remote-tracking branch|tag)\b'
+        r'|Automatic version update to v)'
+    )
+    _CONVENTIONAL_SUBJECT = re.compile(r'^([a-z]+)(\([^)]*\))?(!)?:\s')
+
+    def conventional_commit_ceiling(self, commits: List[str]) -> Optional[str]:
+        """
+        Highest increment the commit types allow, or None when they do not say.
+
+        Returns 'patch' when every commit is a typed non-feature commit
+        (fix:, ci:, build:, docs:, ...), 'minor' when at least one is feat:,
+        and None (no ceiling) when any commit is untyped or marked breaking
+        with `!` or BREAKING CHANGE.
+        """
+        ceiling = None
+        for commit in commits:
+            subject = commit.strip()
+            if not subject or self._IGNORED_SUBJECT.match(subject):
+                continue
+            match = self._CONVENTIONAL_SUBJECT.match(subject)
+            if not match:
+                return None
+            if match.group(3) or 'BREAKING CHANGE' in subject:
+                return None
+            if match.group(1) == 'feat':
+                ceiling = 'minor'
+            elif ceiling is None:
+                ceiling = 'patch'
+        return ceiling
 
     def increment_version(self, current_version: str, increment_type: str) -> str:
         """Increment version according to semantic versioning."""

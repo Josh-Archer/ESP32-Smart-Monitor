@@ -74,6 +74,57 @@ def main():
                 "web/app.js", "web/index.html"
             ] * 4,  # 80 files total to trigger initial setup detection
             "expected": "none"
+        },
+        {
+            # The commits between v5.1.0 and #62: two fixes that touched seven
+            # source and test files. The file count alone used to make this 6.0.0.
+            "name": "Typed fix commits across many files stay a patch",
+            "commits": [
+                "fix(ota): move OTA hashing off mbedtls/sha256.h so platform 9 builds (#61)",
+                "Merge pull request #59 from Josh-Archer/codex/version-job-errors-20261211",
+                "build: pin Espressif 32 to the last working OTA toolchain",
+                "fix(ci): stop firmware tagging when a version commit or push fails",
+            ],
+            "files": [
+                ".github/workflows/build-and-tag.yml", "docs/OTA_SIGNING.md", "platformio.ini",
+                "src/ota_crypto.cpp", "src/ota_crypto.h", "src/ota_manager.cpp",
+                "src/ota_sha256.cpp", "src/ota_sha256.h", "test_ota_sha256.py",
+                "tests/test_ota_sha256.cpp",
+            ],
+            "expected": "patch"
+        },
+        {
+            "name": "A typed feature among fixes is capped at minor",
+            "commits": ["feat(web): add usage bars", "fix: correct heap reading"],
+            "files": [
+                "src/web_server.cpp", "src/web_server.h", "src/heap.cpp", "src/heap.h",
+                "src/main.cpp", "src/config.h", "src/telnet.cpp",
+            ],
+            "expected": "minor"
+        },
+        {
+            "name": "A breaking marker leaves the major bump alone",
+            "commits": ["fix(ota)!: change the OTA upload framing", "fix: correct heap reading"],
+            "files": [
+                "src/ota_manager.cpp", "src/ota_crypto.cpp", "src/ota_crypto.h",
+                "src/ota_sha256.cpp", "src/ota_sha256.h", "src/main.cpp",
+            ],
+            "expected": "major"
+        },
+        {
+            "name": "One untyped commit leaves the scoring alone",
+            "commits": ["fix: correct heap reading", "Rewrite the OTA manager"],
+            "files": [
+                "src/ota_manager.cpp", "src/ota_crypto.cpp", "src/ota_crypto.h",
+                "src/ota_sha256.cpp", "src/ota_sha256.h", "src/main.cpp",
+            ],
+            "expected": "major"
+        },
+        {
+            "name": "Typed commits never raise an infrastructure-only change",
+            "commits": ["fix(ci): repair the build workflow"],
+            "files": [".github/workflows/build-and-tag.yml", "scripts/version_manager.py"],
+            "expected": "none"
         }
     ]
     
