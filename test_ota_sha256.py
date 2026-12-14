@@ -245,7 +245,8 @@ class TestNoLegacyMbedtlsHashing(unittest.TestCase):
 
     def test_base_env_not_pinned_to_espressif32_8(self):
         # The global [env] pin from #59 existed only because of the mbedtls
-        # hash API. The combined MQTT+web env keeps its own pin for flash size.
+        # hash API. The combined MQTT+web env lost its own pin in #63;
+        # test_size_trim.py checks every env.
         cfg = configparser.ConfigParser(interpolation=None, inline_comment_prefixes=(";",))
         cfg.read(os.path.join(PROJECT_ROOT, "platformio.ini"), encoding="utf-8")
         self.assertNotRegex(cfg.get("env", "platform"), r"@\s*8")

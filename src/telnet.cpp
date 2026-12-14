@@ -49,8 +49,9 @@ void telnetPrintf(const char* format, ...) {
   time(&now);
   struct tm timeinfo;
   localtime_r(&now, &timeinfo);
+  // Same output as strftime("%H:%M:%S"), without linking strftime (~3 KB).
   char ts[20];
-  strftime(ts, sizeof(ts), "%H:%M:%S", &timeinfo);
+  snprintf(ts, sizeof(ts), "%02d:%02d:%02d", timeinfo.tm_hour, timeinfo.tm_min, timeinfo.tm_sec);
   // Prepend timestamp
   char finalBuf[600];
   snprintf(finalBuf, sizeof(finalBuf), "[%s] %s", ts, buffer);
