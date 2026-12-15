@@ -7,7 +7,7 @@
 #endif
 #endif
 
-const char* firmwareVersion = "5.1.2";
+const char* firmwareVersion = "5.1.3";
 
 // WiFi Configuration (from credentials.h)
 const char* ssid = WIFI_SSID;

@@ -2,7 +2,7 @@
 
 An ESP32-based monitoring device with **Home Assistant integration**, modern web interface, live console streaming, smart DNS monitoring, and comprehensive automation tools.
 
-## What's New (v5.1.2)
+## What's New (v5.1.3)
 
 ### 5.1.x - MQTT Reboot, Platform 9 OTA Hashing & Release Fixes
 
